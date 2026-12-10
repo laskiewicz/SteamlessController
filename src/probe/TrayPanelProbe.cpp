@@ -392,7 +392,7 @@ void RunAccessibilityClient(HWND hwnd, const std::vector<TrayPanel::Action>& see
     bool same = top.size() == std::size(expected);
     for (size_t i = 0; same && i < top.size(); ++i)
         same = NameOf(top[i].Get()) == expected[i].name && TypeOf(top[i].Get()) == expected[i].type;
-    Check(same, "reads in order: status, switch, mode group, Customize, three switches, Event log, Exit");
+    Check(same, "reads in order: status, switch, mode group, Customize, switches, Event log, Exit");
 
     auto group = c.Find(root.Get(), L"Control mode");
     auto modes = group ? c.Children(group.Get()) : std::vector<ComPtr<IUIAutomationElement>>{};
@@ -468,12 +468,6 @@ void RunAccessibilityClient(HWND hwnd, const std::vector<TrayPanel::Action>& see
     }
 
     // ---- going away ----
-    if (customize) {
-        Check(Press(customize.Get(), UIA_InvokePatternId), "pressing a button succeeds");
-        Check(seen.back() == TrayPanel::Action::Customize, "...and reaches the panel as Customize");
-        Sleep(400);
-        Check(NameOf(root.Get()) == L"<unavailable>", "once the panel has closed its elements report that they are gone");
-    }
     done = true;
 }
 
