@@ -11,9 +11,11 @@ When **Steamless Mode** is active, the app disables the controller's built-in ke
 - Supports all connection modes! Puck, wired, and Bluetooth!
 - Runs alongside Steam! No need to close Steam to toggle modes or force you to use your PC in a weird way.
 - Brand new extensive remapping controls for back buttons and trackpads. Save custom mappings and load them per game!
+- Bind a controller button to toggle the built-in Steam-style on-screen keyboard; pressing that button again closes it when the binding is available. The keyboard keeps focus on the app you're typing into. Both trackpads have independent point-and-click cursors, the D-pad/left stick navigate, A selects, and the right stick moves the mouse. The keyboard includes F1-F12, and L2/R2 provide Shift/Enter, with the other Steam keyboard actions available from their usual buttons. Choose its skin, QWERTY/AZERTY layout, size, and transparency in Customize Controls > General; preferences persist across restarts.
 - Use a trackpad as a **directional pad** — press its outer edge for a direction and its middle for a button of its own — or as a **single button**. Each direction, the click and a tap are all rebindable.
 - Enable/Disable manually, or use new auto modes to turn on / off when it makes sense.
-- **Steam + Y turns the controller off**, just like it does under Steam (puck and Bluetooth; a controller on a cable is powered by it and stays on).
+- In game mode, **Steam + Y turns off** a wireless controller, **Steam + B requests a graceful close** of the foreground game's window when its game profile is active, and **Steam + Menu starts Alt+Tab** (hold Steam and press View to advance).
+- While holding Steam, the right trackpad temporarily moves the mouse; hold the left stick up/down to raise/lower volume. These shortcuts are reserved while game mode is active; the on-screen keyboard keeps its own trackpad and volume controls. The Customize Controls window's **Shortcuts** page lists these combinations.
 - Start on launch, suppress notifications, make this utility your own.
 
 <img width="478" height="373" alt="image" src="https://github.com/user-attachments/assets/171522c4-71a3-46ff-bfa1-d7c5d4b845c6" />
@@ -51,6 +53,8 @@ cmake --build build/release --config Release --target SteamlessController
 ```
 
 > If you have Visual Studio 2022, replace `"Visual Studio 18 2025"` with `"Visual Studio 17 2022"`.
+
+Alternatively, run `build.bat` from the repository root for a one-step Release build. It locates Visual Studio's x64 C++ tools, configures the `release` preset, and builds its targets.
 
 ## Building the installer
 
