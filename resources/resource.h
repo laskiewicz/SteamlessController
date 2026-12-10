@@ -30,3 +30,17 @@
 #define IDR_FONT_BARLOW_SEMIBOLD 203
 #define IDR_FONT_BARLOW_BOLD     204
 #define IDR_FONT_JBMONO_SEMIBOLD 205
+
+// Controller glyphs shared by the Customize Controls page and keyboard overlay.
+#define IDR_ICON_STEAM          301
+#define IDR_ICON_AUX            302
+#define IDR_ICON_MENU           303
+#define IDR_ICON_VIEW           304
+#define IDR_ICON_RTRACKPAD      305
+#define IDR_ICON_BUTTON_B       306
+#define IDR_ICON_BUTTON_X       307
+#define IDR_ICON_BUTTON_Y       308
+#define IDR_ICON_LSTICK_DOWN    309
+#define IDR_ICON_LSTICK_LEFT    310
+#define IDR_ICON_LSTICK_RIGHT   311
+#define IDR_ICON_LSTICK_UP      312

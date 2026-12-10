@@ -10,6 +10,7 @@
 #include "GameProfiles.h"
 #include "RemapWindow.h"
 #include "SteamAppLocator.h"
+#include "SteamKeyboard.h"
 #include "SteamWatcher.h"
 #include "TrayPanel.h"
 
@@ -219,6 +220,10 @@ private:
     // exists at all, so an upgrade keeps today's off-until-toggled behaviour
     // unless the user opts in.
     bool                               m_enableOnLaunch = true;
+    SteamKeyboard::Skin                m_keyboardSkin = SteamKeyboard::Skin::DefaultTheme;
+    SteamKeyboard::SizePreset          m_keyboardSize = SteamKeyboard::SizePreset::Medium;
+    SteamKeyboard::LayoutPreset        m_keyboardLayout = SteamKeyboard::LayoutPreset::Qwerty;
+    SteamKeyboard::TransparencyLevel   m_keyboardTransparency = SteamKeyboard::TransparencyLevel::Off;
     // Every balloon this app raises, not just the disconnect and stall ones
     // it started out covering — a per-game profile loading is announced
     // through it too.

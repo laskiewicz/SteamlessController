@@ -9,6 +9,7 @@
 #include "BackButtonConfig.h"
 #include "ControllerPlatform.h"
 #include "GameLibrary.h"
+#include "SteamKeyboard.h"
 #include "TrackpadConfig.h"
 
 class ControllerManager;
@@ -81,6 +82,16 @@ public:
     // which is the tray's business and carries the elevated-helper and retry
     // handling with it.
     void SetOnRequestEnable(std::function<void()> fn) { m_onRequestEnable = std::move(fn); }
+
+    void SetKeyboardSettings(SteamKeyboard::Skin skin,
+                             SteamKeyboard::LayoutPreset layout,
+                             SteamKeyboard::SizePreset size,
+                             SteamKeyboard::TransparencyLevel transparency);
+    void SetOnKeyboardSettingsChanged(
+        std::function<void(SteamKeyboard::Skin, SteamKeyboard::LayoutPreset,
+                           SteamKeyboard::SizePreset, SteamKeyboard::TransparencyLevel)> fn) {
+        m_onKeyboardSettingsChanged = std::move(fn);
+    }
 
 private:
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
@@ -178,6 +189,14 @@ private:
     std::function<void(const std::wstring&)> m_deleteCallback;
     std::function<void()> m_onClose;
     std::function<void()> m_onRequestEnable;
+    std::function<void(SteamKeyboard::Skin, SteamKeyboard::LayoutPreset,
+                       SteamKeyboard::SizePreset, SteamKeyboard::TransparencyLevel)>
+        m_onKeyboardSettingsChanged;
+    SteamKeyboard::Skin m_keyboardSkin = SteamKeyboard::Skin::DefaultTheme;
+    SteamKeyboard::LayoutPreset m_keyboardLayout = SteamKeyboard::LayoutPreset::Qwerty;
+    SteamKeyboard::SizePreset m_keyboardSize = SteamKeyboard::SizePreset::Medium;
+    SteamKeyboard::TransparencyLevel m_keyboardTransparency =
+        SteamKeyboard::TransparencyLevel::Off;
     // Mirrored so the banner can be drawn as soon as the page is ready, which
     // is not the moment the state was last known.
     bool m_controlEnabled = false;

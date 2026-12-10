@@ -125,7 +125,8 @@ ScanCode ScanCodeFor(uint16_t vk) {
     // _EX is still the right lookup for the scan code itself: it distinguishes
     // left from right modifiers, which the plain mapping collapses.
     const UINT mapped = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX);
-    return { static_cast<WORD>(mapped & 0xFF), IsExtendedKey(vk) };
+    const bool extended = IsExtendedKey(vk) || (mapped & 0xFF00u) == 0xE000u;
+    return { static_cast<WORD>(mapped & 0xFF), extended };
 }
 
 }  // namespace

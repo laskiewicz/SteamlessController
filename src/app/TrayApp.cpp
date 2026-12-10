@@ -6,6 +6,7 @@
 #include "GameLibrary.h"
 #include "GameProfiles.h"
 #include "InputInjection.h"
+#include "SteamKeyboard.h"
 #include "steam/SteamController.h"
 #include "resource.h"
 #include <shellapi.h>
@@ -15,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cwctype>
+#include <iterator>
 #include <string>
 
 static TrayApp* g_app = nullptr;
@@ -108,6 +110,8 @@ TrayApp::~TrayApp() {
     // a window (or reference a controller) that is being torn down.
     m_steamWatcher.Stop();
     m_foregroundWatcher.Stop();
+    m_controller.reset();
+    SteamKeyboard::Shutdown();
     RemoveTrayIcon();
     g_app = nullptr;
 }
@@ -130,6 +134,7 @@ bool TrayApp::Init(HINSTANCE hInstance) {
     m_hwnd = CreateWindowExW(0, WNDCLASS_NAME, L"SteamlessController",
                              0, 0, 0, 0, 0, nullptr, nullptr, hInstance, nullptr);
     if (!m_hwnd) return false;
+    SteamKeyboard::Initialize(hInstance, m_hwnd);
 
     // Register for HID device arrival/removal notifications.
     DEV_BROADCAST_DEVICEINTERFACE_W filter{};
@@ -163,6 +168,10 @@ bool TrayApp::Init(HINSTANCE hInstance) {
     InputInjection::SetAlertCallback(raiseAlert);
 
     LoadSettings();
+    SteamKeyboard::SetSkin(m_keyboardSkin);
+    SteamKeyboard::SetSize(m_keyboardSize);
+    SteamKeyboard::SetLayout(m_keyboardLayout);
+    SteamKeyboard::SetTransparency(m_keyboardTransparency);
     // Converge the startup mechanism with the loaded mode — e.g. the first
     // elevated run after enabling in-game mode migrates the Run key to the
     // highest-privileges logon task (and back when the mode changes).
@@ -284,8 +293,9 @@ LRESULT TrayApp::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             ShowContextMenu();
         return 0;
 
-    case WM_COMMAND:
-        switch (LOWORD(wp)) {
+    case WM_COMMAND: {
+        const UINT command = LOWORD(wp);
+        switch (command) {
         case IDM_TOGGLE:
             // Only reachable in manual mode (grayed otherwise), so the click
             // is the sole source of intent — record it and take the same
@@ -364,6 +374,7 @@ LRESULT TrayApp::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         }
         return 0;
+    }
 
     case WM_STEAMSTATE: {
         const auto steamState = static_cast<SteamState>(wp);
@@ -717,9 +728,12 @@ bool TrayApp::SelectProfile(const std::wstring& gameId) {
 void TrayApp::PushActiveProfile() {
     const ControllerProfile& profile = ActiveProfile();
     const ControllerProfile  applied = EffectiveProfile();
+    const ForegroundIdentity foreground = ForegroundWatcher::Current();
+    const std::uint32_t activeGamePid = !m_activeGameId.empty()
+        && MatchProfile(foreground) == m_activeGameId ? foreground.pid : 0;
     // The blend, not the selection: bindings from whatever is in front, pad
     // type from whatever game is still running. See EffectiveProfile.
-    m_controller->SetProfile(applied);
+    m_controller->SetProfile(applied, activeGamePid);
 
     // What actually reached the controller, which is not the same question as
     // which profile matched — a profile set to follow the default matches, is
@@ -1587,6 +1601,22 @@ void TrayApp::OpenRemapWindow() {
     // last thing that happened to change.
     m_remapWindow.SetControlState(m_controller->IsGameModeActive(),
                                   m_autoMode == AutoMode::Manual);
+    m_remapWindow.SetKeyboardSettings(m_keyboardSkin, m_keyboardLayout,
+                                      m_keyboardSize, m_keyboardTransparency);
+    m_remapWindow.SetOnKeyboardSettingsChanged(
+        [this](SteamKeyboard::Skin skin, SteamKeyboard::LayoutPreset layout,
+               SteamKeyboard::SizePreset size,
+               SteamKeyboard::TransparencyLevel transparency) {
+            m_keyboardSkin = skin;
+            m_keyboardLayout = layout;
+            m_keyboardSize = size;
+            m_keyboardTransparency = transparency;
+            SteamKeyboard::SetSkin(skin);
+            SteamKeyboard::SetLayout(layout);
+            SteamKeyboard::SetSize(size);
+            SteamKeyboard::SetTransparency(transparency);
+            SaveSettings();
+        });
 
     // The window fills its own picker, on a background thread: finding every
     // installed application runs to well over a second on an ordinary machine
@@ -1932,6 +1962,23 @@ void TrayApp::LoadSettings() {
         return def;
     };
 
+    const DWORD keyboardSkin = readDw(L"KeyboardSkin", 0);
+    m_keyboardSkin = keyboardSkin < 8
+        ? static_cast<SteamKeyboard::Skin>(keyboardSkin)
+        : SteamKeyboard::Skin::DefaultTheme;
+    const DWORD keyboardSize = readDw(L"KeyboardSize", 1);
+    m_keyboardSize = keyboardSize < 3
+        ? static_cast<SteamKeyboard::SizePreset>(keyboardSize)
+        : SteamKeyboard::SizePreset::Medium;
+    const DWORD keyboardLayout = readDw(L"KeyboardLayout", 0);
+    m_keyboardLayout = keyboardLayout < 2
+        ? static_cast<SteamKeyboard::LayoutPreset>(keyboardLayout)
+        : SteamKeyboard::LayoutPreset::Qwerty;
+    const DWORD keyboardTransparency = readDw(L"KeyboardTransparency", 0);
+    m_keyboardTransparency = keyboardTransparency < 4
+        ? static_cast<SteamKeyboard::TransparencyLevel>(keyboardTransparency)
+        : SteamKeyboard::TransparencyLevel::Off;
+
     // 0 = Manual, 1 = OffWhileSteam, 2 = OffOnlyInGame, 3 = OffUnlessProfile
     // (old builds stored 0/1). Anything unrecognised falls back to Manual,
     // which is the mode that touches nothing on its own.
@@ -2043,7 +2090,7 @@ void TrayApp::LoadSettings() {
 
     m_defaultProfile = profile;
     m_activeGameId.clear();
-    m_controller->SetProfile(m_defaultProfile);
+    m_controller->SetProfile(m_defaultProfile, 0);
 
     m_notificationsEnabled = readDw(L"ShowNotifications", 1) != 0;
 
@@ -2097,6 +2144,10 @@ void TrayApp::SaveSettings() {
     writeDw(L"StartupMechanism",    static_cast<DWORD>(m_startupMechanism));
     writeDw(L"ShowNotifications",   m_notificationsEnabled ? 1 : 0);
     writeDw(L"EnableOnLaunch",      m_enableOnLaunch ? 1 : 0);
+    writeDw(L"KeyboardSkin",        static_cast<DWORD>(m_keyboardSkin));
+    writeDw(L"KeyboardSize",        static_cast<DWORD>(m_keyboardSize));
+    writeDw(L"KeyboardLayout",      static_cast<DWORD>(m_keyboardLayout));
+    writeDw(L"KeyboardTransparency", static_cast<DWORD>(m_keyboardTransparency));
 
     // Always the default profile, never ControllerManager's live one: a game
     // profile can be active here, and persisting that would overwrite the

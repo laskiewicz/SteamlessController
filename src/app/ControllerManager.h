@@ -83,7 +83,7 @@ public:
     // Mostly applied live: the read loop reads the profile every frame, so
     // bindings land on the next report. A changed platform is the exception —
     // it rebuilds the virtual controller, see the definition.
-    void SetProfile(const ControllerProfile& profile);
+    void SetProfile(const ControllerProfile& profile, std::uint32_t activeGamePid = 0);
 
     // Where each trigger is right now, raw 0..0x7FFF, for the settings window's
     // live meter. The larger of every controller's, and 0 while game mode is
@@ -234,6 +234,7 @@ private:
     // does not write one. SetProfile runs on every foreground switch.
     std::string                        m_lastPadDescription;
     ControllerProfile                  m_profile;
+    std::atomic<std::uint32_t>         m_activeGamePid{0};
     // How much of the game's rumble reaches the controller, as a percentage,
     // taken from the profile in force (#136). Read on the thread the virtual
     // pad delivers rumble from, written from the UI thread.

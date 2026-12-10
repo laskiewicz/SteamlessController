@@ -5,6 +5,8 @@
 #include "VirtualController.h"
 #include "TrackpadInput.h"
 #include "KeyInput.h"
+#include "ProcessIdentity.h"
+#include "SteamKeyboard.h"
 #include "TouchKeyboard.h"
 #include "steam/SteamController.h"
 #include <Windows.h>
@@ -14,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -23,6 +26,21 @@
 // ---------------------------------------------------------------------------
 // Slot
 // ---------------------------------------------------------------------------
+
+struct PendingGameClose {
+    HANDLE process = nullptr;
+    DWORD pid = 0;
+    std::chrono::steady_clock::time_point terminateAt{};
+
+    void Reset() {
+        if (process) CloseHandle(process);
+        process = nullptr;
+        pid = 0;
+        terminateAt = {};
+    }
+
+    ~PendingGameClose() { Reset(); }
+};
 
 
 // Milliseconds since a steady_clock mark. steady_clock is QPC-backed on
@@ -79,6 +97,26 @@ struct ControllerManager::Slot {
     // already down last frame — it fires on the press, not on every frame held.
     std::chrono::steady_clock::time_point powerOffAt{};
     bool                               powerChordDown = false;
+    bool                               forceCloseChordDown = false;
+    bool                               menuChordDown = false;
+    bool                               viewChordDown = false;
+    bool                               windowsKeyChordDown = false;
+    bool                               magnifierChordDown = false;
+    bool                               screenshotChordDown = false;
+    bool                               rightClickChordDown = false;
+    bool                               leftClickChordDown = false;
+    bool                               padClickChordDown = false;
+    bool                               enterChordDown = false;
+    bool                               tabChordDown = false;
+    bool                               escapeChordDown = false;
+    bool                               altHeldForSwitcher = false;
+    std::uint32_t                      volumeDirection = 0;
+    std::chrono::steady_clock::time_point volumeRepeatAt{};
+    TrackpadInput                      steamMousePad;
+    PendingGameClose                   pendingGameClose;
+    std::chrono::steady_clock::time_point stickMouseAt{};
+    double                             stickMouseRemainderX = 0.0;
+    double                             stickMouseRemainderY = 0.0;
 
     // When this slot was last found silent. Probing for a state report costs
     // the full timeout on an empty puck slot, and the acquire path retries in
@@ -733,9 +771,10 @@ void ControllerManager::ApplyPadSettings(Slot& slot) {
     // handed every frame, so there is nothing to push to it here.
 }
 
-void ControllerManager::SetProfile(const ControllerProfile& profile) {
+void ControllerManager::SetProfile(const ControllerProfile& profile, std::uint32_t activeGamePid) {
     const bool platformChanged = profile.platform != m_profile.platform;
     m_profile = profile;
+    m_activeGamePid.store(activeGamePid, std::memory_order_release);
     // Before the platform check below, which can return: a rebuilt pad is handed
     // the strength already in force.
     ApplyRumbleStrength();
@@ -846,9 +885,75 @@ static bool SendPaddleInput(const BackButtonBinding& binding, bool down) {
             if (down) TouchKeyboard::Toggle();
             return true;
         }
+        if (binding.IsAction(BackButtonAction::SteamKeyboard)) {
+            if (down) {
+                if (SteamKeyboard::IsOpen()) SteamKeyboard::Close();
+                else SteamKeyboard::Toggle();
+            }
+            return true;
+        }
         return false;
     }
     return false;
+}
+
+static void SendShortcutKeyChord(std::initializer_list<uint16_t> keys) {
+    for (const uint16_t key : keys) SendKeyInput(key, true);
+    for (auto key = keys.end(); key != keys.begin();) {
+        --key;
+        SendKeyInput(*key, false);
+    }
+}
+
+static void SendShortcutMouseClick(bool right) {
+    const auto action = right ? BackButtonAction::RightMouseButton
+                              : BackButtonAction::LeftMouseButton;
+    const BackButtonBinding binding = BackButtonBinding::FromAction(action);
+    SendPaddleInput(binding, true);
+    SendPaddleInput(binding, false);
+}
+
+static void ToggleWindowsMagnifier() {
+    const HWND magnifier = FindWindowW(L"MagniGlassHost", nullptr);
+    if (magnifier && IsWindowVisible(magnifier))
+        SendShortcutKeyChord({VK_LWIN, VK_ESCAPE});
+    else
+        SendShortcutKeyChord({VK_LWIN, VK_ADD});
+}
+
+template <typename SlotType>
+static void MoveMouseFromStick(SlotType& slot, std::int16_t x, std::int16_t y) {
+    constexpr double deadzone = 6000.0;
+    constexpr double speed = 1400.0;
+    constexpr double exponent = 2.4;
+    constexpr double minimum = 0.06;
+    const auto now = std::chrono::steady_clock::now();
+    double elapsed = slot.stickMouseAt == std::chrono::steady_clock::time_point{}
+        ? 1.0 / 60.0
+        : std::chrono::duration<double>(now - slot.stickMouseAt).count();
+    slot.stickMouseAt = now;
+    if (elapsed <= 0.0 || elapsed > 0.1) elapsed = 1.0 / 60.0;
+
+    const double magnitude = std::sqrt(static_cast<double>(x) * x
+                                     + static_cast<double>(y) * y);
+    if (magnitude <= deadzone) return;
+    const double normalized = (std::min)(1.0, (magnitude - deadzone) / (32767.0 - deadzone));
+    const double amount = minimum + (1.0 - minimum) * std::pow(normalized, exponent);
+    const double scale = amount * speed * elapsed / magnitude;
+    slot.stickMouseRemainderX += x * scale;
+    slot.stickMouseRemainderY -= y * scale;
+    const int dx = static_cast<int>(slot.stickMouseRemainderX);
+    const int dy = static_cast<int>(slot.stickMouseRemainderY);
+    slot.stickMouseRemainderX -= dx;
+    slot.stickMouseRemainderY -= dy;
+    if (dx == 0 && dy == 0) return;
+
+    INPUT input{};
+    input.type = INPUT_MOUSE;
+    input.mi.dwFlags = MOUSEEVENTF_MOVE;
+    input.mi.dx = dx;
+    input.mi.dy = dy;
+    InputInjection::Send(input, "steam-stick-mouse");
 }
 
 void ControllerManager::ReleaseHeldPaddleInputs(Slot& slot) {
@@ -1254,6 +1359,9 @@ ControllerManager::EnableGameModeSlot(Slot& slot, bool& padUnavailableOut, bool 
     slot.rightPad.Reset();
     ReleaseHeldPaddleInputs(slot);
     ApplyPadSettings(slot);
+    slot.steamMousePad.SetPad(false);
+    slot.steamMousePad.SetMode(TrackpadMode::MousePointer);
+    slot.steamMousePad.SetScrollSpeed(m_profile.rightPad.scrollSpeed);
     // After gameModeActive, so the line does not claim the pads are inert.
     LogPadSettings();
     StartReadLoop(slot);
@@ -1400,6 +1508,19 @@ void ControllerManager::ReadLoop(Slot* slot) {
     auto     lastStateReport   = std::chrono::steady_clock::now();
     uint32_t abandonedReads    = slot->sc->AbandonedReads();
     ReportFreezeProbe freeze;
+    slot->pendingGameClose.Reset();
+    slot->windowsKeyChordDown = false;
+    slot->magnifierChordDown = false;
+    slot->screenshotChordDown = false;
+    slot->rightClickChordDown = false;
+    slot->leftClickChordDown = false;
+    slot->padClickChordDown = false;
+    slot->enterChordDown = false;
+    slot->tabChordDown = false;
+    slot->escapeChordDown = false;
+    slot->stickMouseAt = {};
+    slot->stickMouseRemainderX = 0.0;
+    slot->stickMouseRemainderY = 0.0;
 
     // No reports for this long while the device is still enumerated means the
     // controller died silently: battery empty, auto-sleep, or wireless drop.
@@ -1412,6 +1533,33 @@ void ControllerManager::ReadLoop(Slot* slot) {
         // lizard-off state every couple of seconds. Must run before the
         // read-timeout continue below, or an idle controller would starve it.
         const auto nowKa = std::chrono::steady_clock::now();
+        if (slot->pendingGameClose.process
+            && nowKa >= slot->pendingGameClose.terminateAt) {
+            if (m_activeGamePid.load(std::memory_order_acquire)
+                == slot->pendingGameClose.pid) {
+                const DWORD wait = WaitForSingleObject(slot->pendingGameClose.process, 0);
+                if (wait == WAIT_TIMEOUT) {
+                    if (TerminateProcess(slot->pendingGameClose.process, 1)) {
+                        EventLog::Write("GAMECLOSE: force-terminated pid=%lu after graceful close timeout",
+                            static_cast<unsigned long>(slot->pendingGameClose.pid));
+                    } else {
+                        const DWORD error = GetLastError();
+                        EventLog::Write("GAMECLOSE: force termination failed (err=%lu, pid=%lu)",
+                            error, static_cast<unsigned long>(slot->pendingGameClose.pid));
+                    }
+                } else if (wait == WAIT_OBJECT_0) {
+                    EventLog::Write("GAMECLOSE: game exited after graceful close (pid=%lu)",
+                        static_cast<unsigned long>(slot->pendingGameClose.pid));
+                } else {
+                    const DWORD error = GetLastError();
+                    EventLog::Write("GAMECLOSE: process wait failed (err=%lu, pid=%lu)",
+                        error, static_cast<unsigned long>(slot->pendingGameClose.pid));
+                }
+            } else {
+                EventLog::Write("GAMECLOSE: force termination cancelled after active profile changed");
+            }
+            slot->pendingGameClose.Reset();
+        }
         if (nowKa - lastKeepalive >= std::chrono::seconds(2)) {
             lastKeepalive = nowKa;
             DWORD writeError = ERROR_SUCCESS;
@@ -1578,6 +1726,10 @@ void ControllerManager::ReadLoop(Slot* slot) {
                 // it back to the game.
                 static constexpr auto kPowerOffGrace = std::chrono::seconds(3);
                 if (std::chrono::steady_clock::now() - slot->powerOffAt < kPowerOffGrace) {
+                    if (slot->altHeldForSwitcher) {
+                        SendKeyInput(VK_LMENU, false);
+                        slot->altHeldForSwitcher = false;
+                    }
                     hasPrev = false;
                     continue;
                 }
@@ -1585,6 +1737,180 @@ void ControllerManager::ReadLoop(Slot* slot) {
                 EventLog::Write("POWEROFF: still reporting after %lld s, resuming input",
                                 static_cast<long long>(kPowerOffGrace.count()));
             }
+        }
+
+        const bool keyboardOpen = SteamKeyboard::IsOpen();
+        const bool steamHeld = n > 4 && (buf[4] & SteamController::BTN_STEAM) != 0;
+        const bool forceCloseChord = steamHeld && n > 2
+            && (buf[2] & SteamController::BTN_B) != 0;
+        const bool forceClosePressed = forceCloseChord && !slot->forceCloseChordDown;
+        slot->forceCloseChordDown = forceCloseChord;
+        const bool menuNow = n > 2 && (buf[2] & SteamController::BTN_MENU) != 0;
+        const bool viewNow = n > 3 && (buf[3] & SteamController::BTN_VIEW) != 0;
+        const bool keyboardShowChord = !keyboardOpen && steamHeld && n > 2
+            && (buf[2] & SteamController::BTN_X) != 0;
+        const bool menuChord = steamHeld && menuNow;
+        const bool menuChordPressed = menuChord && !slot->menuChordDown;
+        const bool viewChord = steamHeld && slot->altHeldForSwitcher && viewNow;
+        const bool viewAdvance = viewChord && !slot->viewChordDown;
+        const bool windowsKeyChord = !keyboardOpen && steamHeld && viewNow
+            && !menuNow && !slot->altHeldForSwitcher;
+        const bool windowsKeyPressed =
+            windowsKeyChord && !slot->windowsKeyChordDown;
+        slot->windowsKeyChordDown = windowsKeyChord;
+        const bool leftBumper = n > 4
+            && (buf[4] & SteamController::BTN_LB) != 0;
+        const bool rightBumper = n > 3
+            && (buf[3] & SteamController::BTN_RB) != 0;
+        const bool magnifierChord = !keyboardOpen && steamHeld && leftBumper;
+        const bool magnifierPressed = magnifierChord && !slot->magnifierChordDown;
+        slot->magnifierChordDown = magnifierChord;
+        const bool screenshotChord = !keyboardOpen && steamHeld && rightBumper;
+        const bool screenshotPressed = screenshotChord && !slot->screenshotChordDown;
+        slot->screenshotChordDown = screenshotChord;
+
+        std::int16_t leftStickX = 0, leftStickY = 0;
+        std::int16_t rightStickX = 0, rightStickY = 0;
+        if (n >= 14) {
+            std::memcpy(&leftStickX, buf + 10, sizeof(leftStickX));
+            std::memcpy(&leftStickY, buf + 12, sizeof(leftStickY));
+        }
+        if (n >= 18) {
+            std::memcpy(&rightStickX, buf + 14, sizeof(rightStickX));
+            std::memcpy(&rightStickY, buf + 16, sizeof(rightStickY));
+        }
+        int16_t leftTriggerForChord = 0, rightTriggerForChord = 0;
+        if (n >= 8) std::memcpy(&leftTriggerForChord, buf + 6, sizeof(leftTriggerForChord));
+        if (n >= 10) std::memcpy(&rightTriggerForChord, buf + 8, sizeof(rightTriggerForChord));
+        const bool rightClickChord = !keyboardOpen && steamHeld
+            && leftTriggerForChord >= 16384;
+        const bool rightClickPressed = rightClickChord && !slot->rightClickChordDown;
+        slot->rightClickChordDown = rightClickChord;
+        const bool leftClickChord = !keyboardOpen && steamHeld
+            && rightTriggerForChord >= 16384;
+        const bool leftClickPressed = leftClickChord && !slot->leftClickChordDown;
+        slot->leftClickChordDown = leftClickChord;
+        const bool joystickMouseChord = !keyboardOpen && steamHeld && n >= 18
+            && ((std::abs(static_cast<int>(rightStickX)) > 6000)
+                || (std::abs(static_cast<int>(rightStickY)) > 6000));
+        const bool dpadRight = n > 3 && (buf[3] & SteamController::BTN_DPAD_RT) != 0;
+        const bool dpadDown = n > 3 && (buf[3] & SteamController::BTN_DPAD_DN) != 0;
+        const bool dpadLeft = n > 3 && (buf[3] & SteamController::BTN_DPAD_LT) != 0;
+        const bool enterChord = !keyboardOpen && steamHeld && dpadRight;
+        const bool enterPressed = enterChord && !slot->enterChordDown;
+        slot->enterChordDown = enterChord;
+        const bool tabChord = !keyboardOpen && steamHeld && dpadDown;
+        const bool tabPressed = tabChord && !slot->tabChordDown;
+        slot->tabChordDown = tabChord;
+        const bool escapeChord = !keyboardOpen && steamHeld && dpadLeft;
+        const bool escapePressed = escapeChord && !slot->escapeChordDown;
+        slot->escapeChordDown = escapeChord;
+        bool volumeChord = false;
+        std::uint32_t volumeDirection = 0;
+        if (!keyboardOpen && steamHeld && n >= 14) {
+            if (std::abs(static_cast<int>(leftStickY)) > 14000
+                && std::abs(static_cast<int>(leftStickY))
+                    >= std::abs(static_cast<int>(leftStickX))) {
+                volumeDirection = leftStickY > 0 ? 1u : 2u;
+            }
+        }
+        volumeChord = volumeDirection != 0;
+        const bool rightPadTouched = n > 4
+            && (buf[4] & SteamController::BTN_TP_RT) != 0;
+        const bool rightMouseChord = !keyboardOpen && steamHeld && rightPadTouched
+            && n >= 30;
+        if (joystickMouseChord)
+            MoveMouseFromStick(*slot, rightStickX, rightStickY);
+
+        if (windowsKeyPressed)
+            SendShortcutKeyChord({VK_LWIN});
+        if (magnifierPressed) ToggleWindowsMagnifier();
+        if (screenshotPressed) SendShortcutKeyChord({VK_SNAPSHOT});
+        if (rightClickPressed) SendShortcutMouseClick(true);
+        if (leftClickPressed) SendShortcutMouseClick(false);
+        if (enterPressed) SendShortcutKeyChord({VK_RETURN});
+        if (tabPressed) SendShortcutKeyChord({VK_TAB});
+        if (escapePressed) SendShortcutKeyChord({VK_ESCAPE});
+
+        if (!keyboardOpen && steamHeld) {
+            if (menuChordPressed) {
+                if (!slot->altHeldForSwitcher) {
+                    SendKeyInput(VK_LMENU, true);
+                    slot->altHeldForSwitcher = true;
+                }
+                SendKeyInput(VK_TAB, true);
+                SendKeyInput(VK_TAB, false);
+            } else if (viewAdvance) {
+                SendKeyInput(VK_TAB, true);
+                SendKeyInput(VK_TAB, false);
+            }
+        }
+        const std::uint32_t activeGamePid =
+            m_activeGamePid.load(std::memory_order_acquire);
+        if (forceClosePressed && activeGamePid != 0) {
+            const HWND foreground = GetForegroundWindow();
+            const ForegroundIdentity foregroundIdentity =
+                ProcessIdentity::ForWindow(foreground);
+            if (foregroundIdentity.pid == activeGamePid) {
+                slot->pendingGameClose.Reset();
+                HANDLE process = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE,
+                                             FALSE, activeGamePid);
+                if (process) {
+                    const DWORD wait = WaitForSingleObject(process, 0);
+                    if (wait == WAIT_TIMEOUT) {
+                        slot->pendingGameClose.process = process;
+                        slot->pendingGameClose.pid = activeGamePid;
+                        slot->pendingGameClose.terminateAt =
+                            std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                    } else {
+                        if (wait == WAIT_FAILED) {
+                            const DWORD error = GetLastError();
+                            EventLog::Write("GAMECLOSE: process state check failed (err=%lu, pid=%lu)",
+                                error, static_cast<unsigned long>(activeGamePid));
+                        }
+                        CloseHandle(process);
+                    }
+                } else {
+                    const DWORD error = GetLastError();
+                    EventLog::Write("GAMECLOSE: force-close handle unavailable (err=%lu, pid=%lu); "
+                                    "graceful close will still be requested",
+                        error, static_cast<unsigned long>(activeGamePid));
+                }
+                if (PostMessageW(foreground, WM_CLOSE, 0, 0)) {
+                    EventLog::Write("GAMECLOSE: Steam+B requested graceful close (pid=%lu)",
+                                    static_cast<unsigned long>(activeGamePid));
+                } else {
+                    EventLog::Write("GAMECLOSE: Steam+B could not post WM_CLOSE (err=%lu, pid=%lu)",
+                                    GetLastError(), static_cast<unsigned long>(activeGamePid));
+                }
+            } else {
+                EventLog::Write("GAMECLOSE: Steam+B ignored because the foreground window "
+                                "does not belong to the active game profile");
+            }
+        }
+        if (slot->altHeldForSwitcher && (keyboardOpen || !steamHeld)) {
+            SendKeyInput(VK_LMENU, false);
+            slot->altHeldForSwitcher = false;
+        }
+        slot->menuChordDown = menuChord;
+        slot->viewChordDown = viewChord;
+
+        if (volumeDirection != slot->volumeDirection) {
+            slot->volumeDirection = volumeDirection;
+            if (volumeDirection != 0) {
+                SendKeyInput(volumeDirection == 1 ? VK_VOLUME_UP : VK_VOLUME_DOWN, true);
+                SendKeyInput(volumeDirection == 1 ? VK_VOLUME_UP : VK_VOLUME_DOWN, false);
+                slot->volumeRepeatAt = std::chrono::steady_clock::now()
+                    + std::chrono::milliseconds(500);
+            } else {
+                slot->volumeRepeatAt = {};
+            }
+        } else if (volumeDirection != 0
+                   && std::chrono::steady_clock::now() >= slot->volumeRepeatAt) {
+            SendKeyInput(volumeDirection == 1 ? VK_VOLUME_UP : VK_VOLUME_DOWN, true);
+            SendKeyInput(volumeDirection == 1 ? VK_VOLUME_UP : VK_VOLUME_DOWN, false);
+            slot->volumeRepeatAt = std::chrono::steady_clock::now()
+                + std::chrono::milliseconds(21);
         }
 
         // Whether each pad is pressed has to be settled before the pads are
@@ -1602,13 +1928,30 @@ void ControllerManager::ReadLoop(Slot* slot) {
             slot->rightPress.Update(pRArea,
                 (pb2 & SteamController::BTN_TP_RT_CLICK) != 0);
         }
+        const bool padClickChord = rightMouseChord && slot->rightPress.pressed;
+        const bool padClickPressed = padClickChord && !slot->padClickChordDown;
+        slot->padClickChordDown = padClickChord;
+        if (padClickPressed) SendShortcutMouseClick(false);
 
         // The pads first: a directional pad's directions are resolved here and
         // the virtual controller is handed them, so updating it first would
         // report last frame's directions — a frame of lag on every press and,
         // worse, a direction still held for a frame after release.
-        slot->leftPad.Update(buf, n, slot->leftPress.pressed);
-        slot->rightPad.Update(buf, n, slot->rightPress.pressed);
+        if (keyboardOpen) {
+            slot->leftPad.Reset();
+            slot->rightPad.Reset();
+            slot->steamMousePad.Reset();
+        } else {
+            slot->leftPad.Update(buf, n, slot->leftPress.pressed);
+            if (rightMouseChord) {
+                slot->rightPad.Reset();
+                slot->steamMousePad.SetScrollSpeed(m_profile.rightPad.scrollSpeed);
+                slot->steamMousePad.Update(buf, n, false);
+            } else {
+                slot->steamMousePad.Reset();
+                slot->rightPad.Update(buf, n, slot->rightPress.pressed);
+            }
+        }
         // Was that contact a tap? Only the lift can say — see Slot::TapState.
         const uint8_t tb2 = n > 4 ? buf[4] : 0;
         const uint8_t tb3 = n > 5 ? buf[5] : 0;
@@ -1640,7 +1983,7 @@ void ControllerManager::ReadLoop(Slot* slot) {
                 slot->stickRaw[i].store(stick[i], std::memory_order_relaxed);
         }
 
-        const PadDigital resolved{
+        PadDigital resolved{
             slot->leftPad.Directions(),
             slot->rightPad.Directions(),
             slot->leftPad.ClickInCentre(),
@@ -1660,7 +2003,82 @@ void ControllerManager::ReadLoop(Slot* slot) {
             slot->leftTrigger.Update(leftTriggerRaw,   m_profile.leftTrigger),
             slot->rightTrigger.Update(rightTriggerRaw, m_profile.rightTrigger),
         };
-        if (slot->vc) slot->vc->Update(buf, n, m_profile, resolved);
+        if (rightClickChord) resolved.leftTriggerFull = false;
+        if (leftClickChord) resolved.rightTriggerFull = false;
+        const bool keyboardTapPressed =
+            (resolved.leftTap && !slot->prevLeftTap
+             && m_profile.leftPad.EffectiveTouch().IsAction(
+                 BackButtonAction::SteamKeyboard))
+            || (resolved.rightTap && !slot->prevRightTap
+                && m_profile.rightPad.EffectiveTouch().IsAction(
+                    BackButtonAction::SteamKeyboard));
+        if (slot->vc) {
+            if (SteamKeyboard::IsOpen() || keyboardTapPressed) {
+                uint8_t idle[64] = {};
+                idle[0] = buf[0];
+                slot->vc->Update(idle, n, m_profile, PadDigital{});
+            } else {
+                const bool switcherChord = steamHeld
+                    && (menuChord || slot->altHeldForSwitcher);
+                const bool forceCloseConsumed = forceCloseChord
+                    && m_activeGamePid.load(std::memory_order_acquire) != 0;
+                const bool consumeSteam = forceCloseConsumed || switcherChord
+                    || keyboardShowChord || windowsKeyChord || magnifierChord
+                    || screenshotChord || rightClickChord || leftClickChord
+                    || enterChord || tabChord || escapeChord || volumeChord
+                    || rightMouseChord || joystickMouseChord;
+                if (!consumeSteam && !rightMouseChord) {
+                    slot->vc->Update(buf, n, m_profile, resolved);
+                } else {
+                    uint8_t gameReport[64] = {};
+                    std::memcpy(gameReport, buf, n);
+                    if (consumeSteam) gameReport[4] &= static_cast<uint8_t>(
+                        ~SteamController::BTN_STEAM);
+                    if (forceCloseConsumed) gameReport[2] &= static_cast<uint8_t>(
+                        ~SteamController::BTN_B);
+                    if (switcherChord) {
+                        gameReport[2] &= static_cast<uint8_t>(~SteamController::BTN_MENU);
+                        gameReport[3] &= static_cast<uint8_t>(~SteamController::BTN_VIEW);
+                    }
+                    if (keyboardShowChord)
+                        gameReport[2] &= static_cast<uint8_t>(~SteamController::BTN_X);
+                    if (windowsKeyChord)
+                        gameReport[3] &= static_cast<uint8_t>(~SteamController::BTN_VIEW);
+                    if (magnifierChord)
+                        gameReport[4] &= static_cast<uint8_t>(~SteamController::BTN_LB);
+                    if (screenshotChord)
+                        gameReport[3] &= static_cast<uint8_t>(~SteamController::BTN_RB);
+                    if (volumeChord) std::memset(gameReport + 10, 0, 4);
+                    if (joystickMouseChord) std::memset(gameReport + 14, 0, 4);
+                    if (rightClickChord) {
+                        std::memset(gameReport + 6, 0, 2);
+                        gameReport[5] &= static_cast<uint8_t>(~SteamController::BTN_LT_FULL);
+                    }
+                    if (leftClickChord) {
+                        std::memset(gameReport + 8, 0, 2);
+                        gameReport[4] &= static_cast<uint8_t>(~SteamController::BTN_RT_FULL);
+                    }
+                    if (enterChord)
+                        gameReport[3] &= static_cast<uint8_t>(~SteamController::BTN_DPAD_RT);
+                    if (tabChord)
+                        gameReport[3] &= static_cast<uint8_t>(~SteamController::BTN_DPAD_DN);
+                    if (escapeChord)
+                        gameReport[3] &= static_cast<uint8_t>(~SteamController::BTN_DPAD_LT);
+                    PadDigital gameDigital = resolved;
+                    if (rightClickChord) gameDigital.leftTriggerFull = false;
+                    if (leftClickChord) gameDigital.rightTriggerFull = false;
+                    if (rightMouseChord) {
+                        gameReport[4] &= static_cast<uint8_t>(
+                            ~(SteamController::BTN_TP_RT | SteamController::BTN_TP_RT_CLICK));
+                        std::memset(gameReport + 24, 0, 6);
+                        gameDigital.rightTap = false;
+                        gameDigital.rightPressed = false;
+                        gameDigital.rightDirs = DirNone;
+                    }
+                    slot->vc->Update(gameReport, n, m_profile, gameDigital);
+                }
+            }
+        }
 
         // The simulated click for a dual-stage trigger. Edge-triggered off the
         // same answer the binding uses, so what is felt and what is sent cannot
@@ -1939,7 +2357,13 @@ void ControllerManager::ReadLoop(Slot* slot) {
             // Held by value rather than by reference: half of these bindings
             // are returned by value from the Effective* accessors, and a
             // reference member would be bound to a temporary.
-            struct PaddleEdge { bool cur; bool prev; BackButtonBinding binding; };
+            struct PaddleEdge {
+                bool cur;
+                bool prev;
+                BackButtonBinding binding;
+                bool trackpad = false;
+                bool tap = false;
+            };
             const PaddleEdge edges[] = {
                 { n>4 && (buf[4]&SteamController::BTN_L4)!=0, (prevBuf[4]&SteamController::BTN_L4)!=0, m_profile.back.l4 },
                 { n>4 && (buf[4]&SteamController::BTN_L5)!=0, (prevBuf[4]&SteamController::BTN_L5)!=0, m_profile.back.l5 },
@@ -1948,25 +2372,25 @@ void ControllerManager::ReadLoop(Slot* slot) {
                 // Pressed comes from contact area, not the report's click bit,
                 // so like the directions its previous answer is carried on the
                 // slot rather than re-read from the previous report.
-                { resolved.leftPressed  && leftClickInCentre,  slot->prevLeftPressed  && leftClickInCentre,  leftPadClick },
-                { resolved.rightPressed && rightClickInCentre, slot->prevRightPressed && rightClickInCentre, rightPadClick },
+                { resolved.leftPressed  && leftClickInCentre,  slot->prevLeftPressed  && leftClickInCentre,  leftPadClick, true },
+                { resolved.rightPressed && rightClickInCentre, slot->prevRightPressed && rightClickInCentre, rightPadClick, true },
                 // A tap is not zoned — it cannot collide with a direction,
                 // which comes from the click, and a thumb crosses zones
                 // constantly while sliding. It is decided on the lift rather
                 // than read from the report, though, so like the directions
                 // its previous answer is carried on the slot.
-                { resolved.leftTap,  slot->prevLeftTap,  lPad.EffectiveTouch() },
-                { resolved.rightTap, slot->prevRightTap, rPad.EffectiveTouch() },
+                { resolved.leftTap,  slot->prevLeftTap,  lPad.EffectiveTouch(), true, true },
+                { resolved.rightTap, slot->prevRightTap, rPad.EffectiveTouch(), true, true },
                 // Directions are resolved rather than read, so their previous
                 // state is the one carried on the slot, not a bit in prevBuf.
-                { (lDirs&DirUp)!=0,    (lPrevDirs&DirUp)!=0,    lPad.EffectiveDirection(DirUp) },
-                { (lDirs&DirDown)!=0,  (lPrevDirs&DirDown)!=0,  lPad.EffectiveDirection(DirDown) },
-                { (lDirs&DirLeft)!=0,  (lPrevDirs&DirLeft)!=0,  lPad.EffectiveDirection(DirLeft) },
-                { (lDirs&DirRight)!=0, (lPrevDirs&DirRight)!=0, lPad.EffectiveDirection(DirRight) },
-                { (rDirs&DirUp)!=0,    (rPrevDirs&DirUp)!=0,    rPad.EffectiveDirection(DirUp) },
-                { (rDirs&DirDown)!=0,  (rPrevDirs&DirDown)!=0,  rPad.EffectiveDirection(DirDown) },
-                { (rDirs&DirLeft)!=0,  (rPrevDirs&DirLeft)!=0,  rPad.EffectiveDirection(DirLeft) },
-                { (rDirs&DirRight)!=0, (rPrevDirs&DirRight)!=0, rPad.EffectiveDirection(DirRight) },
+                { (lDirs&DirUp)!=0,    (lPrevDirs&DirUp)!=0,    lPad.EffectiveDirection(DirUp), true },
+                { (lDirs&DirDown)!=0,  (lPrevDirs&DirDown)!=0,  lPad.EffectiveDirection(DirDown), true },
+                { (lDirs&DirLeft)!=0,  (lPrevDirs&DirLeft)!=0,  lPad.EffectiveDirection(DirLeft), true },
+                { (lDirs&DirRight)!=0, (lPrevDirs&DirRight)!=0, lPad.EffectiveDirection(DirRight), true },
+                { (rDirs&DirUp)!=0,    (rPrevDirs&DirUp)!=0,    rPad.EffectiveDirection(DirUp), true },
+                { (rDirs&DirDown)!=0,  (rPrevDirs&DirDown)!=0,  rPad.EffectiveDirection(DirDown), true },
+                { (rDirs&DirLeft)!=0,  (rPrevDirs&DirLeft)!=0,  rPad.EffectiveDirection(DirLeft), true },
+                { (rDirs&DirRight)!=0, (rPrevDirs&DirRight)!=0, rPad.EffectiveDirection(DirRight), true },
                 // A dual-stage trigger's full press. Resolved from the analog
                 // value with hysteresis, so like the directions its previous
                 // answer is carried on the slot. EffectiveFull is empty outside
@@ -1984,6 +2408,16 @@ void ControllerManager::ReadLoop(Slot* slot) {
                           "paddleHeld must have one entry per edge-dispatched binding");
             for (size_t i = 0; i < std::size(edges); ++i) {
                 const auto& e = edges[i];
+                const bool rightPadEdge = i == 5 || i == 7 || (i >= 12 && i <= 15);
+                const bool keyboardTap = e.tap
+                    && e.binding.IsAction(BackButtonAction::SteamKeyboard);
+                if ((keyboardOpen && e.trackpad && !keyboardTap)
+                    || (rightMouseChord && rightPadEdge)) {
+                    if (slot->paddleHeld[i] != BackButtonBinding{})
+                        SendPaddleInput(slot->paddleHeld[i], false);
+                    slot->paddleHeld[i] = BackButtonBinding{};
+                    continue;
+                }
                 if (e.cur == e.prev) continue;
                 if (e.cur) {
                     if (SendPaddleInput(e.binding, true)) {
@@ -1998,6 +2432,7 @@ void ControllerManager::ReadLoop(Slot* slot) {
                     SendPaddleInput(slot->paddleHeld[i], false);
                     slot->paddleHeld[i] = BackButtonBinding{};
                 }
+
             }
         }
 
@@ -2046,8 +2481,16 @@ void ControllerManager::ReadLoop(Slot* slot) {
         slot->prevLeftTriggerFull  = resolved.leftTriggerFull;
         slot->prevRightTriggerFull = resolved.rightTriggerFull;
 
+        SteamKeyboard::HandleControllerReport(buf, n,
+                                              slot->leftPress.pressed,
+                                              slot->rightPress.pressed);
         memcpy(prevBuf, buf, n);
         hasPrev = true;
+    }
+    slot->pendingGameClose.Reset();
+    if (slot->altHeldForSwitcher) {
+        SendKeyInput(VK_LMENU, false);
+        slot->altHeldForSwitcher = false;
     }
 }
 

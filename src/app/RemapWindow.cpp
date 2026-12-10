@@ -4,6 +4,7 @@
 #include "EmbeddedFonts.h"
 #include "EventLog.h"
 #include "ProcessIdentity.h"
+#include "resource.h"
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
@@ -13,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <cstring>
 #include <climits>
@@ -126,6 +128,7 @@ R"HTML(
 .pos-label{flex:1 1 100px;min-width:100px;font-size:14px;font-weight:500;color:#c7d5e0;}
 .row-right{display:flex;align-items:center;gap:10px;flex:none;margin-left:auto;}
 .chip-lg{width:28px;height:28px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;flex:none;}
+.chip-lg.chip-l3r3,.chip-sm.chip-l3r3{width:42px;}
 .input-label{font-size:13.5px;font-weight:600;min-width:100px;}
 .btn-rebind,.btn-row-reset{height:30px;padding:0 12px;border-radius:8px;border:1px solid var(--line2);color:#c7d5e0;font-size:12.5px;font-weight:600;transition:border-color .12s,color .12s,background .12s;}
 .btn-rebind:hover,.btn-row-reset:hover{border-color:var(--acc);color:var(--acc);background:rgba(102,192,244,.06);}
@@ -149,6 +152,21 @@ R"HTML(
 .speed-slider:focus-visible{outline:2px solid var(--acc);outline-offset:6px;}
 .speed-val{font-family:var(--mono);font-size:12px;color:var(--tx2);font-weight:600;min-width:44px;text-align:right;}
 .pad-note{font-size:12.5px;color:var(--tx3);padding:10px 16px;border-top:1px solid var(--line);line-height:1.45;}
+.shortcut-list{display:flex;flex-direction:column;}
+.shortcut-row{display:grid;grid-template-columns:150px minmax(0,1fr) max-content;align-items:center;gap:12px;padding:11px 16px;border-top:1px solid var(--line);}
+.shortcut-row:first-child{border-top:none;}
+.shortcut-chord{display:flex;align-items:center;gap:5px;min-width:0;}
+.shortcut-icon{width:26px;height:26px;object-fit:contain;flex:none;}
+.shortcut-chord kbd{min-width:30px;height:25px;padding:0 6px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;border:1px solid var(--line2);background:var(--inset);color:#e6edf3;font-family:var(--mono);font-size:9px;font-weight:600;white-space:nowrap;box-shadow:inset 0 -2px rgba(0,0,0,.24);}
+.shortcut-chord kbd.wide{font-size:8px;}
+.shortcut-plus{color:var(--tx3);font-family:var(--mono);font-size:13px;font-weight:600;}
+.shortcut-copy{display:flex;flex-direction:column;gap:3px;min-width:0;}
+.shortcut-copy strong{font-size:13px;font-weight:600;color:var(--tx);}
+.shortcut-copy span{font-size:11.5px;line-height:1.35;color:var(--tx3);}
+.shortcut-state{font-size:9px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;white-space:nowrap;color:var(--on);}
+.shortcut-state.unavailable{color:var(--warn);}
+.shortcut-note{font-size:12.5px;color:var(--tx3);padding:12px 16px;border-top:1px solid var(--line);line-height:1.45;}
+@media(max-width:850px){.shortcut-row{grid-template-columns:minmax(0,1fr) max-content;gap:8px;}.shortcut-chord{grid-column:1 / -1;}.shortcut-copy{grid-column:1;}.shortcut-state{grid-column:2;grid-row:2;}}
 .inherit-row{display:flex;align-items:center;gap:10px;padding:2px 16px 0;}
 .inherit-row input{width:16px;height:16px;accent-color:#4a9eff;cursor:pointer;flex:none;margin:0;}
 .inherit-row label{font-size:14px;color:#c7d5e0;font-weight:500;cursor:pointer;}
@@ -311,6 +329,7 @@ R"HTML(
     <button class="rail-item" id="rail-triggers" data-pane="triggers"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M5 17V8a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v9l-2 2H7z"/></svg><span class="ri-text"><span class="ri-title">Triggers</span><span class="ri-sub" id="rs-triggers"></span></span><span class="ri-dot" id="rd-triggers"></span></button>
     <button class="rail-item" id="rail-buttons" data-pane="buttons"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M4 9l3-4h8l3 4v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM8 13h6"/></svg><span class="ri-text"><span class="ri-title">Buttons</span><span class="ri-sub" id="rs-buttons"></span></span><span class="ri-dot" id="rd-buttons"></span></button>
     <button class="rail-item" id="rail-sticks" data-pane="sticks"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM11 8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg><span class="ri-text"><span class="ri-title">Sticks</span><span class="ri-sub" id="rs-sticks"></span></span><span class="ri-dot" id="rd-sticks"></span></button>
+    <button class="rail-item" id="rail-shortcuts" data-pane="shortcuts"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M12.5 2.5 5 12h5l-.5 7.5L17 10h-5l.5-7.5z"/></svg><span class="ri-text"><span class="ri-title">Shortcuts</span><span class="ri-sub" id="rs-shortcuts"></span></span><span class="ri-dot" id="rd-shortcuts"></span></button>
   </nav>
 
   <div id="main">
@@ -328,7 +347,7 @@ R"HTML(
     <div class="inherit-note">This game turns the controller on and uses the controls from your default profile, including any later changes to it. Uncheck to give this game controls of its own.</div>
   </div>
     <section class="pane active" id="pane-general">
-      <div class="pane-head"><h2>General</h2><p>Which controller your games see, and how strongly it rumbles.</p></div>
+      <div class="pane-head"><h2>General</h2><p>Which controller your games see, how strongly it rumbles, and your on-screen keyboard.</p></div>
   <div class="group solo">
     <div class="group-label">GENERAL SETTINGS</div>
     <div class="row mode-row" id="platform-row">
@@ -349,6 +368,170 @@ R"HTML(
       </div>
     </div>
   </div>
+  <div class="group">
+    <div class="group-label">ON-SCREEN KEYBOARD</div>
+    <div class="row mode-row">
+      <div class="row-top">
+        <label class="pos-label" for="keyboard-skin">Skin</label>
+        <div class="connector"></div>
+        <select id="keyboard-skin" class="mode-select">
+          <option value="0">Default</option>
+          <option value="1">Digital</option>
+          <option value="2">Night Shift</option>
+          <option value="3">Ruby</option>
+          <option value="4">Grape</option>
+          <option value="5">Cerulean</option>
+          <option value="6">Seafoam</option>
+          <option value="7">Pumpkin</option>
+        </select>
+      </div>
+    </div>
+    <div class="row mode-row">
+      <div class="row-top">
+        <label class="pos-label" for="keyboard-layout">Layout</label>
+        <div class="connector"></div>
+        <select id="keyboard-layout" class="mode-select">
+          <option value="0">QWERTY</option>
+          <option value="1">AZERTY</option>
+        </select>
+      </div>
+    </div>
+    <div class="row mode-row">
+      <div class="row-top">
+        <label class="pos-label" for="keyboard-size">Size</label>
+        <div class="connector"></div>
+        <select id="keyboard-size" class="mode-select">
+          <option value="0">Small</option>
+          <option value="1">Medium</option>
+          <option value="2">Full width</option>
+        </select>
+      </div>
+    </div>
+    <div class="row mode-row">
+      <div class="row-top">
+        <label class="pos-label" for="keyboard-transparency">Transparency</label>
+        <div class="connector"></div>
+        <select id="keyboard-transparency" class="mode-select">
+          <option value="0">Off</option>
+          <option value="1">Low</option>
+          <option value="2">Medium</option>
+          <option value="3">High</option>
+        </select>
+      </div>
+    </div>
+    <div class="pad-note">Changes apply immediately to the on-screen keyboard.</div>
+  </div>
+    </section>
+)HTML"
+R"HTML(
+    <section class="pane" id="pane-shortcuts">
+      <div class="pane-head"><h2>Shortcuts</h2><p>Steam button combinations available while game mode is active.</p></div>
+      <div class="group">
+        <div class="group-label">CONTROLLER SHORTCUTS</div>
+        <div class="shortcut-list">
+          <div class="shortcut-row">
+            <div class="shortcut-chord"><img class="shortcut-icon" src="https://steamless.icons/sc_button_steam_md.png" alt="Steam"><span class="shortcut-plus">+</span><img class="shortcut-icon" src="https://steamless.icons/shared_button_y_md.png" alt="Y"></div>
+            <div class="shortcut-copy"><strong>Turn off the controller</strong><span>Turns off a wireless controller. A wired controller is powered by its cable.</span></div>
+            <span class="shortcut-state">Available</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-chord"><img class="shortcut-icon" src="https://steamless.icons/sc_button_steam_md.png" alt="Steam"><span class="shortcut-plus">+</span><img class="shortcut-icon" src="https://steamless.icons/shared_button_b_md.png" alt="B"></div>
+            <div class="shortcut-copy"><strong>Close the active game</strong><span>Requests a graceful close; if it is still running after 5 seconds, force-terminates that game's process. Only targets the active game profile.</span></div>
+            <span class="shortcut-state">Available</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-chord"><img class="shortcut-icon" src="https://steamless.icons/sc_button_steam_md.png" alt="Steam"><span class="shortcut-plus">+</span><img class="shortcut-icon" src="https://steamless.icons/shared_button_x_md.png" alt="X"></div>
+            <div class="shortcut-copy"><strong>Show the keyboard</strong><span>Opens the on-screen keyboard.</span></div>
+            <span class="shortcut-state">Available</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-chord"><img class="shortcut-icon" src="https://steamless.icons/sc_button_steam_md.png" alt="Steam"><span class="shortcut-plus">+</span><img class="shortcut-icon" src="https://steamless.icons/sd_button_view_md.png" alt="View"></div>
+            <div class="shortcut-copy"><strong>Windows key</strong><span>Sends the Windows key once.</span></div>
+            <span class="shortcut-state">Available</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-chord"><img class="shortcut-icon" src="https://steamless.icons/sc_button_steam_md.png" alt="Steam"><span class="shortcut-plus">+</span><img class="shortcut-icon" src="https://steamless.icons/sd_button_menu_md.png" alt="Menu"></div>
+            <div class="shortcut-copy"><strong>Alt+Tab</strong><span>Hold Steam to keep the switcher open; press View to advance through windows.</span></div>
+            <span class="shortcut-state">Available</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-chord"><img class="shortcut-icon" src="https://steamless.icons/sc_button_steam_md.png" alt="Steam"><span class="shortcut-plus">+</span><kbd>L1</kbd></div>
+            <div class="shortcut-copy"><strong>Toggle Magnifier</strong><span>Opens or closes the Windows Magnifier.</span></div>
+            <span class="shortcut-state">Available</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-chord"><img class="shortcut-icon" src="https://steamless.icons/sc_button_steam_md.png" alt="Steam"><span class="shortcut-plus">+</span><kbd>R1</kbd></div>
+            <div class="shortcut-copy"><strong>Take a screenshot</strong><span>Sends Print Screen; Windows copies the screenshot to the clipboard.</span></div>
+            <span class="shortcut-state">Available</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-chord"><img class="shortcut-icon" src="https://steamless.icons/sc_button_steam_md.png" alt="Steam"><span class="shortcut-plus">+</span><kbd>L5</kbd></div>
+            <div class="shortcut-copy"><strong>Add a timeline marker</strong><span>Requires Steam Recording support, which this app does not provide.</span></div>
+            <span class="shortcut-state unavailable">Steam feature</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-chord"><img class="shortcut-icon" src="https://steamless.icons/sc_button_steam_md.png" alt="Steam"><span class="shortcut-plus">+</span><kbd>L4</kbd></div>
+            <div class="shortcut-copy"><strong>Toggle manual recording</strong><span>Requires Steam Recording support, which this app does not provide.</span></div>
+            <span class="shortcut-state unavailable">Steam feature</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-chord"><img class="shortcut-icon" src="https://steamless.icons/sc_button_steam_md.png" alt="Steam"><span class="shortcut-plus">+</span><kbd>L2</kbd></div>
+            <div class="shortcut-copy"><strong>Right mouse click</strong><span>Click once when the left trigger passes its press threshold.</span></div>
+            <span class="shortcut-state">Available</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-chord"><img class="shortcut-icon" src="https://steamless.icons/sc_button_steam_md.png" alt="Steam"><span class="shortcut-plus">+</span><kbd>R2</kbd></div>
+            <div class="shortcut-copy"><strong>Left mouse click</strong><span>Click once when the right trigger passes its press threshold.</span></div>
+            <span class="shortcut-state">Available</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-chord"><img class="shortcut-icon" src="https://steamless.icons/sc_button_steam_md.png" alt="Steam"><span class="shortcut-plus">+</span><kbd>R STICK</kbd></div>
+            <div class="shortcut-copy"><strong>Joystick mouse</strong><span>Move the pointer with the right stick while Steam is held.</span></div>
+            <span class="shortcut-state">Available</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-chord"><img class="shortcut-icon" src="https://steamless.icons/sc_button_steam_md.png" alt="Steam"><span class="shortcut-plus">+</span><img class="shortcut-icon" src="https://steamless.icons/sd_rtrackpad_md.png" alt="Right trackpad"></div>
+            <div class="shortcut-copy"><strong>Use as mouse</strong><span>Temporarily overrides the right trackpad's configured game mode.</span></div>
+            <span class="shortcut-state">Available</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-chord"><img class="shortcut-icon" src="https://steamless.icons/sc_button_steam_md.png" alt="Steam"><span class="shortcut-plus">+</span><img class="shortcut-icon" src="https://steamless.icons/sd_rtrackpad_md.png" alt="Right trackpad"><kbd>CLICK</kbd></div>
+            <div class="shortcut-copy"><strong>Left mouse click</strong><span>Click the right trackpad while it is being used as a mouse.</span></div>
+            <span class="shortcut-state">Available</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-chord"><img class="shortcut-icon" src="https://steamless.icons/sc_button_steam_md.png" alt="Steam"><span class="shortcut-plus">+</span><img class="shortcut-icon" src="https://steamless.icons/shared_lstick_up_md.png" alt="Left stick up"></div>
+            <div class="shortcut-copy"><strong>Volume up</strong><span>Tap for one step; hold to ramp the volume.</span></div>
+            <span class="shortcut-state">Available</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-chord"><img class="shortcut-icon" src="https://steamless.icons/sc_button_steam_md.png" alt="Steam"><span class="shortcut-plus">+</span><img class="shortcut-icon" src="https://steamless.icons/shared_lstick_down_md.png" alt="Left stick down"></div>
+            <div class="shortcut-copy"><strong>Volume down</strong><span>Tap for one step; hold to ramp the volume.</span></div>
+            <span class="shortcut-state">Available</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-chord"><img class="shortcut-icon" src="https://steamless.icons/sc_button_steam_md.png" alt="Steam"><span class="shortcut-plus">+</span><kbd>UP</kbd></div>
+            <div class="shortcut-copy"><strong>Create a clip</strong><span>Requires Steam Recording support, which this app does not provide.</span></div>
+            <span class="shortcut-state unavailable">Steam feature</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-chord"><img class="shortcut-icon" src="https://steamless.icons/sc_button_steam_md.png" alt="Steam"><span class="shortcut-plus">+</span><kbd>RIGHT</kbd></div>
+            <div class="shortcut-copy"><strong>Enter key</strong><span>Sends Enter once when the D-pad is pressed.</span></div>
+            <span class="shortcut-state">Available</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-chord"><img class="shortcut-icon" src="https://steamless.icons/sc_button_steam_md.png" alt="Steam"><span class="shortcut-plus">+</span><kbd>DOWN</kbd></div>
+            <div class="shortcut-copy"><strong>Tab key</strong><span>Sends Tab once when the D-pad is pressed.</span></div>
+            <span class="shortcut-state">Available</span>
+          </div>
+          <div class="shortcut-row">
+            <div class="shortcut-chord"><img class="shortcut-icon" src="https://steamless.icons/sc_button_steam_md.png" alt="Steam"><span class="shortcut-plus">+</span><kbd>LEFT</kbd></div>
+            <div class="shortcut-copy"><strong>Escape key</strong><span>Sends Escape once when the D-pad is pressed.</span></div>
+            <span class="shortcut-state">Available</span>
+          </div>
+        </div>
+        <div class="shortcut-note">Shortcuts act once on press; volume and mouse movement continue while held. The on-screen keyboard keeps its own key-navigation controls.</div>
+      </div>
     </section>
     <div id="settings">
     <section class="pane" id="pane-lpad">
@@ -850,7 +1033,9 @@ var INPUTS = [
    ps:{glyph:'SHR',label:'Share',bg:'#2a3a2a',fg:'#9ac89a'}},
   {id:'L3',        glyph:'L3',      label:'L3 Stick',    bg:'#37485a',fg:'#cdd9e3'},
   {id:'R3',        glyph:'R3',      label:'R3 Stick',    bg:'#37485a',fg:'#cdd9e3'},
+  {id:'L3+R3',     glyph:'<span style="font-size:9.5px;white-space:nowrap">L3 + R3</span>',label:'L3 + R3',bg:'#37485a',fg:'#cdd9e3'},
   {id:'touchKeyboard',glyph:'KBD',  label:'Touch Keyboard',bg:'#2a3a2a',fg:'#9ac89a'},
+  {id:'steamKeyboard',glyph:'SKB',  label:'Steamless Keyboard',bg:'#2a3f57',fg:'#cdd9e3'},
   {id:'guide',     glyph:'GDE',     label:'Guide Button',bg:'#2a3a2a',fg:'#9ac89a',
    ps:{glyph:'PS',label:'PS Button',bg:'#2a3a2a',fg:'#9ac89a'}},
   {id:'touchpadClick',glyph:'TPC',  label:'PS Touchpad Click',bg:'#2a3a2a',fg:'#9ac89a'},
@@ -870,9 +1055,9 @@ var PICKER_ROWS = [
   ['A','B','X','Y'],
   ['LB','LT','RB','RT'],
   ['Up','Down','Left','Right'],
-  ['L3','R3','menu','view'],
+  ['L3','R3','L3+R3','menu','view'],
   ['leftMouse','rightMouse','mouse:middle','mouse:x1','mouse:x2'],
-  ['touchKeyboard','guide','touchpadClick','none'],
+  ['touchKeyboard','steamKeyboard','guide','touchpadClick','none'],
 ];
 
 // Every rebindable row, trackpad clicks included — they are the same kind of
@@ -929,6 +1114,10 @@ if(window.chrome&&window.chrome.webview){
       keyLabels=msg.labels||{};
       GAMES=msg.games||[];
       PROFILES=msg.profiles||PROFILES;
+      document.getElementById('keyboard-skin').value=msg.keyboardSkin||'0';
+      document.getElementById('keyboard-layout').value=msg.keyboardLayout||'0';
+      document.getElementById('keyboard-size').value=msg.keyboardSize||'1';
+      document.getElementById('keyboard-transparency').value=msg.keyboardTransparency||'0';
       // Set by C++, not assumed: when the enumeration beat WebView2's startup
       // the list is already in this message and no 'games' message follows.
       gamesPending=(msg.pending==='1');
@@ -1501,7 +1690,7 @@ function inputInfo(id){
   return byId['none'];
 }
 function chipHTML(t,cls){
-  return '<div class="'+cls+'" style="background:'+t.bg+';color:'+t.fg+';">'+t.glyph+'</div>';
+  return '<div class="'+cls+(t.id==='L3+R3'?' chip-l3r3':'')+'" style="background:'+t.bg+';color:'+t.fg+';">'+t.glyph+'</div>';
 }
 function renderRow(def){
   var el=document.getElementById('row-'+def.id);
@@ -1587,6 +1776,18 @@ document.getElementById('use-default').addEventListener('change',function(e){
 });
 document.getElementById('platform').addEventListener('change',function(e){
   setPlatform(e.target.value);
+});
+function postKeyboardSettings(){
+  postMsg({
+    type:'keyboardSettings',
+    skin:document.getElementById('keyboard-skin').value,
+    layout:document.getElementById('keyboard-layout').value,
+    size:document.getElementById('keyboard-size').value,
+    transparency:document.getElementById('keyboard-transparency').value
+  });
+}
+['keyboard-skin','keyboard-layout','keyboard-size','keyboard-transparency'].forEach(function(id){
+  document.getElementById(id).addEventListener('change',postKeyboardSettings);
 });
 PADS.forEach(function(padId){
   var modeSel=document.getElementById('mode-'+padId);
@@ -2228,7 +2429,7 @@ R"HTML(
 // The page is split into sections, one on screen at a time; the rail on the left
 // switches between them and says, in a line each, what is currently set. Nothing
 // here owns any state of the profile — it only reads what the code above holds.
-var SECTION_IDS=['general','lpad','rpad','triggers','buttons','sticks'];
+var SECTION_IDS=['general','lpad','rpad','triggers','buttons','sticks','shortcuts'];
 var section='general';
 function showSection(id){
   if(SECTION_IDS.indexOf(id)<0) return;
@@ -2267,6 +2468,7 @@ function railSummaries(){
   var dual=TRIGGERS.filter(function(t){return tmodes[t]==='dual';});
   var bound=['L4','L5','R4','R5','QAM'].filter(function(id){return bindings[id]&&bindings[id]!=='none';}).length;
   var ls=sticks.LS?sticks.LS.mode:'default', rs=sticks.RS?sticks.RS.mode:'default';
+  var availableShortcuts=document.querySelectorAll('#pane-shortcuts .shortcut-state:not(.unavailable)').length;
   return {
     general:(platform==='ps'?'PlayStation':'Xbox')+' \u00b7 Rumble '+rumbleLabel(rumble),
     lpad:PAD_MODE_SHORT[modes.LPAD]||'',
@@ -2274,7 +2476,8 @@ function railSummaries(){
     triggers:dual.length===2?'Dual Stage on both':dual.length===1?'Dual Stage on '+(dual[0]==='LT'?'L2':'R2'):'Analog',
     buttons:bound+' of 5 bound',
     sticks:ls===rs?STICK_MODE_SHORT[ls]+' deadzones'
-                   :'Left '+STICK_MODE_SHORT[ls].toLowerCase()+' \u00b7 right '+STICK_MODE_SHORT[rs].toLowerCase()
+                   :'Left '+STICK_MODE_SHORT[ls].toLowerCase()+' \u00b7 right '+STICK_MODE_SHORT[rs].toLowerCase(),
+    shortcuts:availableShortcuts+' available'
   };
 }
 // Which section a stored profile key belongs to, so the rail can mark where the
@@ -2990,6 +3193,73 @@ static HRESULT ServeEmbeddedFont(ICoreWebView2Environment* env, HINSTANCE module
     return S_OK;
 }
 
+struct EmbeddedShortcutIcon {
+    const wchar_t* file;
+    int resourceId;
+};
+
+static constexpr EmbeddedShortcutIcon kShortcutIcons[] = {
+    {L"sc_button_steam_md.png", IDR_ICON_STEAM},
+    {L"sd_button_aux_md.png", IDR_ICON_AUX},
+    {L"sd_button_menu_md.png", IDR_ICON_MENU},
+    {L"sd_button_view_md.png", IDR_ICON_VIEW},
+    {L"sd_rtrackpad_md.png", IDR_ICON_RTRACKPAD},
+    {L"shared_button_b_md.png", IDR_ICON_BUTTON_B},
+    {L"shared_button_x_md.png", IDR_ICON_BUTTON_X},
+    {L"shared_button_y_md.png", IDR_ICON_BUTTON_Y},
+    {L"shared_lstick_down_md.png", IDR_ICON_LSTICK_DOWN},
+    {L"shared_lstick_left_md.png", IDR_ICON_LSTICK_LEFT},
+    {L"shared_lstick_right_md.png", IDR_ICON_LSTICK_RIGHT},
+    {L"shared_lstick_up_md.png", IDR_ICON_LSTICK_UP},
+};
+
+static HRESULT ServeEmbeddedShortcutIcon(
+    ICoreWebView2Environment* env, HINSTANCE module,
+    ICoreWebView2WebResourceRequestedEventArgs* args) {
+    using Microsoft::WRL::ComPtr;
+    ComPtr<ICoreWebView2WebResourceRequest> request;
+    if (FAILED(args->get_Request(&request)) || !request) return S_OK;
+    LPWSTR raw = nullptr;
+    request->get_Uri(&raw);
+    const std::wstring uri = raw ? raw : L"";
+    CoTaskMemFree(raw);
+
+    static constexpr std::wstring_view origin = L"https://steamless.icons/";
+    if (uri.compare(0, origin.size(), origin) != 0) return S_OK;
+    const std::wstring_view file(uri.data() + origin.size(), uri.size() - origin.size());
+
+    const EmbeddedShortcutIcon* icon = nullptr;
+    for (const auto& candidate : kShortcutIcons) {
+        if (file == candidate.file) {
+            icon = &candidate;
+            break;
+        }
+    }
+
+    ComPtr<ICoreWebView2WebResourceResponse> response;
+    HRSRC resource = icon
+        ? FindResourceW(module, MAKEINTRESOURCEW(icon->resourceId),
+                        MAKEINTRESOURCEW(10))
+        : nullptr;
+    HGLOBAL loaded = resource ? LoadResource(module, resource) : nullptr;
+    const BYTE* bytes = loaded
+        ? static_cast<const BYTE*>(LockResource(loaded)) : nullptr;
+    const DWORD size = resource ? SizeofResource(module, resource) : 0;
+    ComPtr<IStream> stream;
+    if (bytes && size > 0) stream.Attach(SHCreateMemStream(bytes, size));
+    if (!stream) {
+        env->CreateWebResourceResponse(nullptr, 404, L"Not Found", L"", &response);
+    } else {
+        env->CreateWebResourceResponse(
+            stream.Get(), 200, L"OK",
+            L"Content-Type: image/png\r\nAccess-Control-Allow-Origin: *\r\n"
+            L"Cache-Control: max-age=31536000",
+            &response);
+    }
+    if (response) args->put_Response(response.Get());
+    return S_OK;
+}
+
 void RemapWindow::OnControllerReady(ICoreWebView2Controller* ctrl) {
     m_controller = ctrl;
     m_controller->get_CoreWebView2(&m_webview);
@@ -3038,6 +3308,17 @@ void RemapWindow::OnControllerReady(ICoreWebView2Controller* ctrl) {
                 return ServeEmbeddedFont(m_env.Get(), m_hInst, args);
             }
         ).Get(), &fontToken);
+
+    const std::wstring iconFilter = L"https://steamless.icons/*";
+    (void)m_webview->AddWebResourceRequestedFilter(
+        iconFilter.c_str(), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE);
+    EventRegistrationToken iconToken{};
+    (void)m_webview->add_WebResourceRequested(
+        Microsoft::WRL::Callback<ICoreWebView2WebResourceRequestedEventHandler>(
+            [this](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* args) -> HRESULT {
+                return ServeEmbeddedShortcutIcon(m_env.Get(), m_hInst, args);
+            }
+        ).Get(), &iconToken);
 
     // Send initial state to the page once navigation completes.
     EventRegistrationToken navToken{};
@@ -3155,6 +3436,33 @@ void RemapWindow::OnWebMessage(const std::wstring& raw) {
 
     } else if (type == "stopListening") {
         if (m_mgr) m_mgr->StopButtonCapture();
+
+    } else if (type == "keyboardSettings") {
+        auto readIndex = [&](const char* key, std::uint32_t maximum, std::uint32_t& value) {
+            const std::string text = JsonStr(msg, key);
+            if (text.empty()) return false;
+            for (char c : text)
+                if (c < '0' || c > '9') return false;
+            char* end = nullptr;
+            const unsigned long parsed = std::strtoul(text.c_str(), &end, 10);
+            if (end == text.c_str() || *end != '\0' || parsed > maximum) return false;
+            value = static_cast<std::uint32_t>(parsed);
+            return true;
+        };
+        std::uint32_t skin = 0, layout = 0, size = 0, transparency = 0;
+        if (!readIndex("skin", 7, skin) || !readIndex("layout", 1, layout)
+            || !readIndex("size", 2, size) || !readIndex("transparency", 3, transparency)) {
+            EventLog::Write("REMAP: rejected invalid on-screen keyboard settings");
+            return;
+        }
+        m_keyboardSkin = static_cast<SteamKeyboard::Skin>(skin);
+        m_keyboardLayout = static_cast<SteamKeyboard::LayoutPreset>(layout);
+        m_keyboardSize = static_cast<SteamKeyboard::SizePreset>(size);
+        m_keyboardTransparency =
+            static_cast<SteamKeyboard::TransparencyLevel>(transparency);
+        if (m_onKeyboardSettingsChanged)
+            m_onKeyboardSettingsChanged(m_keyboardSkin, m_keyboardLayout,
+                                        m_keyboardSize, m_keyboardTransparency);
 
     } else if (type == "apply") {
         // The page sends one flat object: a binding per row id, plus a mode
@@ -3299,6 +3607,15 @@ void RemapWindow::SetControlState(bool enabled, bool manual) {
                   + (enabled ? L"1" : L"0")
                   + L"\",\"manual\":\"" + (manual ? L"1" : L"0") + L"\"}");
 }
+void RemapWindow::SetKeyboardSettings(SteamKeyboard::Skin skin,
+                                      SteamKeyboard::LayoutPreset layout,
+                                      SteamKeyboard::SizePreset size,
+                                      SteamKeyboard::TransparencyLevel transparency) {
+    m_keyboardSkin = skin;
+    m_keyboardLayout = layout;
+    m_keyboardSize = size;
+    m_keyboardTransparency = transparency;
+}
 void RemapWindow::PostToWebView(const std::wstring& jsonStr) {
     if (m_webview) m_webview->PostWebMessageAsString(jsonStr.c_str());
 }
@@ -3427,6 +3744,10 @@ void RemapWindow::SendInitState() {
     std::wstring json =
         L"{\"type\":\"init\""
         L",\"pending\":\"" + std::wstring(m_games.empty() ? L"1" : L"0") + L"\""
+        L",\"keyboardSkin\":\"" + std::to_wstring(static_cast<std::uint32_t>(m_keyboardSkin)) + L"\""
+        L",\"keyboardLayout\":\"" + std::to_wstring(static_cast<std::uint32_t>(m_keyboardLayout)) + L"\""
+        L",\"keyboardSize\":\"" + std::to_wstring(static_cast<std::uint32_t>(m_keyboardSize)) + L"\""
+        L",\"keyboardTransparency\":\"" + std::to_wstring(static_cast<std::uint32_t>(m_keyboardTransparency)) + L"\""
         L",\"labels\":{" + labels + L"}"
         L",\"games\":[" + GamesJson() + L"]"
         L",\"profiles\":{" + ProfilesJson() + L"}}";

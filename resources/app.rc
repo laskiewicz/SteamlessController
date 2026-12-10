@@ -7,6 +7,7 @@ IDI_ICON_ON     ICON  "SteamControllerON.ico"
 IDI_ICON_SHARED ICON  "SteamControllerSHARED.ico"
 
 #include "fonts.rc"
+#include "shortcut_icons.rc"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION    APP_VERSION_MAJOR,APP_VERSION_MINOR,APP_VERSION_PATCH,0

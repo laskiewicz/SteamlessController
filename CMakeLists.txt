@@ -166,6 +166,22 @@ if (MSVC)
     set_target_properties(TrackpadDirectionProbe PROPERTIES LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE")
 endif()
 
+# Keyboard behavior checks — drive the real overlay with synthetic controller
+# reports and verify its injected text reaches a focused, non-activating target.
+add_executable(SteamKeyboardProbe
+    src/probe/SteamKeyboardProbe.cpp
+    src/app/SteamKeyboard.cpp
+    src/app/InputInjection.cpp
+    src/app/EventLog.cpp
+    resources/shortcut_icons.rc
+)
+target_include_directories(SteamKeyboardProbe PRIVATE src resources)
+target_link_libraries(SteamKeyboardProbe PRIVATE SteamController gdiplus ole32 shlwapi)
+if (MSVC)
+    target_compile_options(SteamKeyboardProbe PRIVATE /W4 /WX /utf-8)
+    set_target_properties(SteamKeyboardProbe PROPERTIES LINK_FLAGS_DEBUG "/SUBSYSTEM:CONSOLE")
+endif()
+
 # TrackpadZoneProbe — measures where a thumb lands when it clicks a pad, so the
 # Directional Pad ring boundary is calibrated rather than guessed.
 add_executable(TrackpadZoneProbe
@@ -258,6 +274,7 @@ add_executable(SteamlessController WIN32
     src/app/TrackpadInput.cpp
     src/app/KeyInput.cpp
     src/app/TouchKeyboard.cpp
+    src/app/SteamKeyboard.cpp
     src/app/InputInjection.cpp
     src/app/SteamWatcher.cpp
     src/app/DeviceRestart.cpp
@@ -288,6 +305,7 @@ target_link_libraries(SteamlessController PRIVATE
     shlwapi
     cfgmgr32
     windowsapp
+    gdiplus
     d2d1
     dwrite
     dwmapi
@@ -310,6 +328,7 @@ add_executable(RemapWindowProbe
     src/app/TrackpadInput.cpp
     src/app/KeyInput.cpp
     src/app/TouchKeyboard.cpp
+    src/app/SteamKeyboard.cpp
     src/app/InputInjection.cpp
     src/app/SteamWatcher.cpp
     src/app/DeviceRestart.cpp
@@ -325,6 +344,7 @@ add_executable(RemapWindowProbe
     src/app/SteamAppLocator.cpp
     src/app/ViGEmBusInfo.cpp
     resources/fonts.rc
+    resources/shortcut_icons.rc
 )
 target_include_directories(RemapWindowProbe PRIVATE
     src
@@ -341,6 +361,7 @@ target_link_libraries(RemapWindowProbe PRIVATE
     shlwapi
     cfgmgr32
     windowsapp
+    gdiplus
 )
 if (MSVC)
     target_compile_options(RemapWindowProbe PRIVATE /W4 /WX /utf-8 /wd4828)

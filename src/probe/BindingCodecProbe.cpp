@@ -34,8 +34,10 @@ int main() {
     RoundTrip("Win+G",              B::FromKey('G', B::ModWin));
     RoundTrip("action A",           B::FromAction(BackButtonAction::A));
     RoundTrip("touch keyboard",     B::FromAction(BackButtonAction::TouchKeyboard));
+    RoundTrip("Steamless keyboard", B::FromAction(BackButtonAction::SteamKeyboard));
     RoundTrip("guide",              B::FromAction(BackButtonAction::Guide));
     RoundTrip("touchpad click",     B::FromAction(BackButtonAction::TouchpadClick));
+    RoundTrip("L3 + R3",            B::FromAction(BackButtonAction::L3R3));
     RoundTrip("middle mouse",       B::FromMouseButton(B::MouseButtonCode::Middle));
 
     printf("\nValues written before modifiers existed\n");

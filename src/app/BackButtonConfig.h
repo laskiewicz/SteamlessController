@@ -23,6 +23,10 @@ enum class BackButtonAction : uint8_t {
     TouchKeyboard,
     // The virtual pad's system buttons. Appended for the same reason.
     Guide, TouchpadClick,
+    // Simultaneous stick clicks (L3 + R3). Appended to preserve existing DWORD values.
+    L3R3,
+    // Opens the built-in Steam-style keyboard without replacing Windows' touch keyboard.
+    SteamKeyboard,
     COUNT
 };
 
@@ -35,7 +39,8 @@ inline const char* BackButtonActionId(BackButtonAction a) {
         "leftMouse","rightMouse",
         "none","menu","view","L3","R3",
         "touchKeyboard",
-        "guide","touchpadClick"
+        "guide","touchpadClick",
+        "L3+R3","steamKeyboard"
     };
     auto i = static_cast<size_t>(a);
     return i < static_cast<size_t>(BackButtonAction::COUNT) ? ids[i] : "none";
@@ -63,6 +68,8 @@ inline BackButtonAction BackButtonActionFromId(const std::string& id) {
     if (id == "touchKeyboard") return BackButtonAction::TouchKeyboard;
     if (id == "guide")      return BackButtonAction::Guide;
     if (id == "touchpadClick") return BackButtonAction::TouchpadClick;
+    if (id == "L3+R3")      return BackButtonAction::L3R3;
+    if (id == "steamKeyboard") return BackButtonAction::SteamKeyboard;
     return BackButtonAction::None;
 }
 
